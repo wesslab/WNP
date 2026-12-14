@@ -1,0 +1,454 @@
+Library calls and function creation
+
+```{r}
+library(ggplot2)
+library(dplyr)
+library(tidyverse)
+library(vegan)
+library(adespatial)
+library(readxl)
+library(cowplot)
+library(svglite)
+library(corrplot)
+library(ggfortify)
+library(ggvegan)
+library(usdm)
+library(trend)
+library(riojaPlot)
+library(rshift)
+
+
+fun.stars <- function(x, y, i, nm, style) {
+  tmpx <- data.frame(x=x, y=y,xs = scale(x))
+  #tmpx <- data.frame(x=scale(iso2x$d13C),y=isage$Depth)#testing
+tmp<-rshift::Rodionov(tmpx,  paste(colnames(tmpx[3])),  paste(colnames(tmpx[2])),5,prob=0.05,merge=T,startrow=1)
+tmp$shift <- if_else(tmp$RSI > 0, "Y","N")
+
+rsi_vec2<-which(tmp$shift %in% "Y")
+
+
+cnames <- data.frame(as.list(colnames(tmp)),"group")
+colnames(cnames) <- cnames[c(1),]
+sub<-cnames
+
+rsi_vec <- c(1,rsi_vec2)
+n_groups <- (length(rsi_vec))
+
+if (n_groups > 1) {
+n_seq<-seq(1,n_groups,1)
+
+
+for (n in 1:n_groups) {
+  g <- rsi_vec[c(n)]
+  
+  if (n == length(rsi_vec)) {
+    g2<-nrow(tmp)
+  }else{
+  g2 <- (rsi_vec[c(n+1)])-1
+  }
+
+  
+  sub1<-tmp[c(g:g2),]
+  sub1$group <-n_seq[c(n)]
+  sub<- rbind(sub,sub1)
+  
+} 
+
+} else {
+  sub1<-tmp
+  sub1$group<-1
+  sub<-rbind(sub,sub1)
+}
+
+sub2<-sub[-c(1),]
+
+cnames$RSImean <- "0"
+
+for (value in unique(sub2$group)) {
+  subset <- sub2 %>% filter(group == value)
+  find_col<-which(colnames(subset) %in% paste(colnames(tmpx[1])))
+  mean <- mean(as.double(unlist(subset[find_col])))
+  subset$RSImean <- mean
+  cnames<-rbind(cnames,subset)
+  
+}
+
+final<-cnames[-c(1),]
+
+lines(final$RSImean, final$y, col="#009E73", lwd=1.5)
+  
+}
+```
+
+GLMs for chironomid P/A
+
+```{r}
+w_env <- read.csv("w_env_july.csv",row.names=1) #read in the environmental dataset of interest
+
+w_env$CPA <- if_else(w_env$Chironomids=="Y",1,0)
+mod <- glm(CPA ~ TKN,family="binomial"(link="logit"),data=w_env)
+summary(mod)
+
+##Adjust plot here for variable of interest
+ggplot(w_env,aes(y=CPA,x=D))+
+  geom_point()
+```
+
+Gradient construction and replication of Figures 4 and 5
+
+```{r}
+w_env <- read.csv("w_env_gradient.csv",row.names=1)
+w_env$Ecocode <- factor(w_env$Ecocode,levels=c("CF","IPP","BSF"))
+
+w_env_1 <- (w_env[c(5,6,7,9:14,16:17,20:24)])
+
+w_env_1x <- w_env_1[c(1:8,10:16)]
+
+test.pca <- prcomp(w_env_1x,scale=T)
+summary(test.pca)
+df<-vegan::scores(test.pca,tidy=T)
+
+df <- df %>% filter(scores=="sites")
+dfx<- df[c(1:2)]
+
+coor <- w_env[c(1,2)]
+mxy <- as.matrix(coor)
+SWMs<-listw.candidates(mxy,style="W",nb=c("gab","rel","mst"),
+                 weights=c("binary","flin","fdown","fup"),
+                 d1=0,
+                 y_fdown=5,
+                 y_fup=0.5)
+
+output<-listw.select(scale(dfx),SWMs)
+output$best$MEM.select
+
+memdf <- output$best$summary %>% filter(R2 == max(output$best$summary$R2))
+m_pred1 <-as.data.frame(output$best$MEM.select[,1])
+m_pred1$MEM <- m_pred1$`output$best$MEM.select[, 1]`
+w_env$MEM <- m_pred1$MEM
+
+ggplot(w_env,aes(x=Longitude,y=Latitude))+
+  geom_point(aes(color=MEM))
+
+autoplot(test.pca,loadings=T,label=F,loadings.label=T,
+         loadings.color="black",shape="Ecocode",
+         loadings.label.color="black",data=w_env,fill="MEM",size=3)+
+  theme_bw()+
+  scale_x_reverse()+
+  scale_y_reverse()+
+  scale_shape_manual(values=c(21,22,24),name="Ecozone")+
+  scale_fill_viridis_c()+
+  theme(panel.grid=element_blank(),
+        axis.text=element_text(size=10),
+        axis.title=element_text(size=12))
+
+w_env_mem <- w_env
+
+dat <- read.csv("w_c.csv",row.names=1) 
+#dat1<-dat[1:7,] #Adjust these calls to remove LSG sites if interested
+#dat2<-dat[10:22,]
+#dat<-rbind(dat1,dat2)#reads in the chironomid data
+core <- dat / rowSums(dat) * 100 #calculate relative abundance
+N <- 2
+M <- 2
+i <- colSums(core >=M) >= N ##retain taxa with 2% in 2 criteria
+surface <- sqrt(core[,i,drop=F])
+surface<-surface[c(1:24)]
+
+
+rows_to_keep <- intersect(rownames(surface),rownames(w_env)) #finds common rows
+w_env_mem1 <- w_env_mem[rows_to_keep, ,drop=F]
+s1 <- surface[rows_to_keep,,drop=F]
+ps<-prcomp(s1,scale=T)
+psx<-vegan::scores(prcomp(s1,scale=T),tidy=T)
+psx <- psx %>% filter(scores=="sites")
+
+psx$MEM <- w_env_mem1$MEM  
+
+autoplot(ps,label=T,loadings=T,loadings.label=T)
+mk.test(psx$PC1)
+psx<- psx %>% arrange(desc(MEM*-1))
+
+tmp<-rshift::Rodionov(psx, "PC1",  "MEM",5,prob=0.05,merge=T)
+new<-data.frame(psx$MEM,psx$PC1,psx$PC2)
+new<-new %>% rename("MEM" = "psx.MEM", "PC1" = "psx.PC1","PC2" = "psx.PC2")
+
+
+```
+
+Plot main stratigraphical diagram across a-MEM
+```{r}
+w_c <- read.csv("wnp_c_rel_ab.csv",row.names=1)
+rows_to_keep <- intersect(rownames(w_c),rownames(w_env))
+w_env_mem1 <- w_env_mem[rows_to_keep, ,drop=F]
+w_c <- w_c[rows_to_keep, ,drop=F]
+w_c$MEM <- (w_env_mem1$MEM)
+w_cx <- w_c %>% arrange(desc(MEM*-1))
+w_cx$rows <- seq(1,20,1)
+
+
+yaxis <- as.data.frame(rownames(w_cx))
+
+
+sub<-(w_cx[c(1:(ncol(w_cx)-1))])
+sub <- sub^2
+max5 <- sapply(sub,max) > 5
+max5_names <- names(max5[max5])
+
+
+yaxis$MEM <- w_c$MEM
+yaxis <- yaxis %>% rename("Name" = "rownames(w_cx)")
+psx$eco <- w_env_mem1$Ecocode
+yaxis2 <- as.data.frame(seq(1,nrow(w_c),1))
+pc1.lims <- data.frame(c(5,5),c(-5,-5))
+pc1 <- new[c(2,3)]
+names2 <- names(pc1)
+
+
+#Plot diagram; note green line (regime mean) on PC 2 column is removed in post-processing because no significant regime shift was identified.
+
+rp<-riojaPlot(sub,
+              yaxis,
+              selVars=max5_names,
+              wa.order="bottomleft",
+              scale.percent=T,
+              y.rev=T,
+            plot.bar=T,
+            plot.symb=F,
+              plot.sec.axis=T,
+              sec.yvar.name="MEM",
+              plot.line=F,
+              col.bar="black",
+              plot.poly=F,
+              lwd.bar=3,
+              cex.xaxis=0.6,
+              cex.yaxis=0.5,
+            labels.italicise=T,
+            srt.xlabel=45,
+            cex.xlabel=0.6,
+              clust.data.trans="sqrt",
+              clust.use.selected=F,
+              do.clust=T,
+              plot.clust=F,
+              plot.zones=F,
+            xRight=0.75)
+
+rp2<-riojaPlot(pc1,
+              yaxis2, 
+              riojaPlot=rp,
+               minmax=pc1.lims,
+              selVars=names2,
+              srt.xlabel=45,
+                      fun.xfront=fun.stars,
+             # wa.order="bottomleft",
+              scale.percent=F,
+              y.rev=F,
+            plot.bar=F,
+            plot.symb=T,
+              plot.sec.axis=F,
+              sec.yvar.name="MEM",
+              plot.line=F,
+                  labels.italicise=F,
+              #col.bar=p_vec,
+              plot.poly=F,
+              lwd.bar=3,
+            symb.cex=0.4,
+              cex.xaxis=0.6,
+              cex.yaxis=0.6,
+            cex.xlabel=0.6,
+              clust.data.trans="sqrt",
+              clust.use.selected=F,
+              do.clust=F,
+              plot.clust=F,
+              plot.zones=F,
+            xRight=0.9)
+
+
+#Replicate the PC valyues over the ecotone as seen in the graphical abstract#
+
+pp1<-ggplot(psx,aes(x=PC1,y=as.factor(MEM*-1)))+
+  geom_point(size=2)+
+  theme_classic()+
+  theme(axis.ticks=element_blank(),
+        axis.text=element_blank())+
+  labs(x="Chironomid Assemblage PC 1",y="Aquatic Ecotone")
+pp2<-ggplot(psx,aes(x=PC2,y=as.factor(MEM*-1)))+
+  geom_point(size=2)+
+  theme_classic()+
+  theme(axis.ticks=element_blank(),
+        axis.text=element_blank())+
+  labs(x="Chironomid Assemblage PC 2",y="Aquatic Ecotone")
+plot_grid(pp1,pp2)
+
+```
+
+Boxplots of seasonal water chemistry data
+```{r}
+
+bp_dat <- read_excel("Seasonal_water_chem.xlsx",sheet="Untransformed")
+bp_dat$Month <- as_factor(bp_dat$Month)
+bp_dat$Ecocode <- as.factor(bp_dat$Ecocode2)
+levels(bp_dat$Ecocode) <- c("CF","Non-CF")
+levels(bp_dat$Month) <- c("June","July","September")
+
+p1 <- ggplot(bp_dat,aes(x=Month,y=`d excess`))+
+  geom_boxplot(aes(fill=Ecocode))+
+  theme_bw()+
+  theme(panel.grid=element_blank(),
+        legend.position="none",
+        axis.title.x=element_blank())+
+  scale_fill_manual(values=c("#FFC20A","#0C7BDc"))+
+  labs(y=("d-excess (‰)"))
+
+p2 <- ggplot(bp_dat,aes(x=Month,y=`DIC (mg/L)`))+
+  geom_boxplot(aes(fill=Ecocode))+
+  theme_bw()+
+  theme(panel.grid=element_blank(),
+        legend.position="none",
+        axis.title.x=element_blank())+
+  scale_fill_manual(values=c("#FFC20A","#0C7BDc"))+
+  labs(y="DIC (mg/L)")
+
+p3 <- ggplot(bp_dat,aes(x=Month,y=Chla))+
+  geom_boxplot(aes(fill=Ecocode2))+
+  theme_bw()+
+  theme(panel.grid=element_blank(),
+        legend.position="none",
+        axis.title.x=element_blank())+
+  scale_fill_manual(values=c("#FFC20A","#0C7BDc"))+
+  labs(y="Chlorophyll a (μg/L)")
+
+p4 <- ggplot(bp_dat,aes(x=Month,y=DOC))+
+  geom_boxplot(aes(fill=Ecocode))+
+  theme_bw()+
+  theme(panel.grid=element_blank(),
+        legend.position="none",
+        axis.title.x=element_blank())+
+  scale_fill_manual(values=c("#FFC20A","#0C7BDc"))+
+  labs(y="DOC (mg/L)")
+
+p5 <- ggplot(bp_dat,aes(x=Month,y=Temperature))+
+  geom_boxplot(aes(fill=Ecocode))+
+  theme_bw()+
+  theme(panel.grid=element_blank(),
+        legend.position="none",
+        axis.title.x=element_blank())+
+  scale_fill_manual(values=c("#FFC20A","#0C7BDc"))+
+  labs(y="SWT (°C)")
+
+p6 <- ggplot(bp_dat,aes(x=Month,y=TKN))+
+  geom_boxplot(aes(fill=Ecocode))+
+  theme_bw()+
+  theme(panel.grid=element_blank(),
+        legend.position="none",
+        axis.title.x=element_blank())+
+  scale_fill_manual(values=c("#FFC20A","#0C7BDc"))+
+  labs(y="TKN (μg/L)")
+
+#svglite(filename="seasonal_boxplots.svg",width=6.5,height=4)
+plot_grid(p1,p5,p3,p2,p4,p6)
+#dev.off()
+```
+
+RDA with geochem and all env
+```{r}
+dat <- read.csv("w_c.csv",row.names=1) 
+dat1<-dat[1:7,]
+dat2<-dat[10:22,]
+dat<-rbind(dat1,dat2) #reads in the chironomid data
+core <- dat / rowSums(dat) * 100 #calculate relative abundance
+N <- 2
+M <- 2
+i <- colSums(core >=M) >= N ##retain taxa with 2% in 2 criteria
+surface <- sqrt(core[,i,drop=F])
+#surface <- surface[c(1:(ncol(surface)-1))] #If need to drop last column
+w_env <- read.csv("wnp_rda_all.csv",row.names=1)
+
+rows_to_keep <- intersect(rownames(surface),rownames(w_env)) #finds common rows
+w_env_1 <- w_env[rows_to_keep, ,drop=F] #makes the datasets align for common rows
+surface <- surface[rows_to_keep, ,drop=F]
+w_env_1 <- as.data.frame(scale(w_env_1))
+m1 <- rda(surface~.,data=w_env_1) #Creates a full model
+m0 <- rda(surface~1,data=w_env_1) #Creates a null model
+#forward steps variables from the full model into the null model
+mm1 <- ordistep(m0,m1,direction=c("forward"),Pin=0.01,permutations=how(nperm=9999))
+summary(mm1)
+anova(mm1)
+col_name<-attr(terms(mm1),"term.labels")
+env_preds <-w_env_1 %>% select(col_name)
+
+
+passive_preds <- w_env_1 %>% select(June.DIC,Sept.TKN)
+passive_preds$MEM <- w_env_mem1$MEM*-1
+
+ps<-(prcomp(surface,scale=T))
+
+ps_scores <- as.data.frame(scores(ps))
+ps_scores$site <- colnames(ps_scores)
+
+envp<-envfit(ps,passive_preds,permutations=999,scaling="species")
+biplot(ps)
+plot(envp)
+```
+
+CF sites plotted by September [TKN]
+```{r}
+w_c <- read.csv("wnp_c_rel_ab.csv",row.names=1)
+#w_c<-w_c[1:13,]
+rows_to_keep <- intersect(rownames(w_c),rownames(w_env_1)) #finds common rows
+w_pred <- w_env_1[rows_to_keep, ,drop=F] #makes the datasets align for common rows
+w_c <- w_c[rows_to_keep, ,drop=F]
+w_c$Sept.TKN<- w_pred$June.DIC
+w_c <- w_c %>% arrange(desc(Sept.TKN))
+yaxis <- as.data.frame(rownames(w_c))
+
+
+sub<-(w_c[c(1:(ncol(w_c)-1))])
+sub <- sub^2
+max5 <- sapply(sub,max) > 5
+max5_names <- names(max5[max5])
+
+yaxis$Sept.TKN <- exp(w_c$Sept.TKN)
+yaxis <- yaxis %>% rename("Name" = "rownames(w_c)")
+
+envvar <- (data.frame(yaxis[c(2)]))
+yaxis<-yaxis[c(1)]
+nrow(yaxis)
+yaxis2<-data.frame(seq(1,20,1))
+
+rp<-riojaPlot(sub,
+              yaxis,
+              selVars=max5_names,
+              wa.order="bottomleft",
+              scale.percent=T,
+              y.rev=T,
+            plot.bar=T,
+            plot.symb=F,
+              plot.sec.axis=F,
+              sec.yvar.name="Sept.TKN",
+              plot.line=F,
+              col.bar="black",
+              plot.poly=F,
+              lwd.bar=3,
+              cex.xaxis=0.6,
+              cex.yaxis=0.6,
+            cex.xlabel=0.6,
+            srt.xlabel=45,
+            labels.italicise=T,
+              clust.data.trans="sqrt",
+              clust.use.selected=F,
+              do.clust=F,
+              plot.clust=F,
+              plot.zones=F,
+            xRight=0.8)
+
+
+rp2<-riojaPlot(envvar, yaxis2,riojaPlot=rp,
+        
+           scale.minmax=FALSE,
+           plot.bar=F,
+           plot.symb=TRUE,
+           plot.line=T,
+           symb.cex=0.6,
+          xRight=0.9)
+```
